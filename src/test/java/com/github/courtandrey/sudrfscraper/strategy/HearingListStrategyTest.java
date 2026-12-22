@@ -1,0 +1,163 @@
+package com.github.courtandrey.sudrfscraper.strategy;
+
+import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.CourtConfiguration;
+import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Issue;
+import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Level;
+import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.SearchPattern;
+import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.StrategyName;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.Instance;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.SearchRequest;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CriminalArticle;
+import com.github.courtandrey.sudrfscraper.dump.model.Case;
+import com.github.courtandrey.sudrfscraper.dump.model.LinkType;
+import com.github.courtandrey.sudrfscraper.service.SoftStrictFilterer.SoftStrictMode;
+import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
+import com.sun.net.httpserver.HttpServer;
+import org.jsoup.Jsoup;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Offline: a local server plays a court. The page layout is copied from real courts, the people are made up. */
+class HearingListStrategyTest {
+    private static final String HEAD = "<html><head><meta charset=utf-8></head><body>"
+            + "Список дел, назначенных к слушанию на 01.09.2026<table id=tablcont>"
+            + "<tr><td>№</td><td>Номер дела</td><td>Время</td><td>Зал</td><td>Информация</td><td>Судья</td><td>Результат</td><td>Акты</td></tr>"
+            + "<tr><td colspan=8><b>Уголовные дела - первая инстанция</b></td></tr>";
+    private HttpServer server;
+    private CourtConfiguration cc;
+
+    @BeforeEach
+    void startCourt() throws Exception {
+        SimpleLogger.initLogger();
+        server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+        server.createContext("/", exchange -> {
+            String query = URLDecoder.decode(exchange.getRequestURI().getRawQuery(), StandardCharsets.UTF_8);
+            byte[] body = page(query).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        server.start();
+        cc = new CourtConfiguration();
+        cc.setName("Тестовый районный суд");
+        cc.setLevel(Level.DISTRICT);
+        cc.setStrategyName(StrategyName.CAPTCHA_STRATEGY);
+        cc.setSearchPattern(SearchPattern.PRIMARY_PATTERN);
+        cc.setConnection(Connection.REQUEST);
+        cc.setHasCaptcha(true);
+        cc.setSearchString("http://127.0.0.1:" + server.getAddress().getPort());
+        SearchRequest request = SearchRequest.getInstance();
+        request.setArticle(article(228, 0));
+        request.setInstanceList(new Instance[]{Instance.FIRST});
+        request.setResultDateFrom(LocalDate.of(2026, 9, 1));
+        request.setResultDateTill(LocalDate.of(2026, 9, 2));
+    }
+
+    @AfterEach
+    void stopCourt() {
+        server.stop(0);
+    }
+
+    private static String page(String query) {
+        if (query.contains("H_date=01.09.2026")) {
+            return HEAD + row(1, "1540006&new=", "Иванов - ст.228 ч.2 УК РФ", false)
+                    + row(2, "1540006&new=", "Петров - ст.228 ч.1 УК РФ", false)
+                    + row(3, "1540006&new=", "Сидоров - ст.158 ч.1 УК РФ", false)
+                    + row(4, "1540006&new=4", "Апелляция - ст.228 ч.1 УК РФ", false) + "</table>";
+        }
+        if (query.contains("H_date=02.09.2026")) return HEAD + row(1, "1540006&new=", "Иванов - ст.228 ч.2 УК РФ", true) + "</table>";
+        if (query.contains("case_id=1&")) return card("02.09.2026", "Вынесен ПРИГОВОР");
+        if (query.contains("case_id=2&")) return card("", "");
+        if (query.contains("name_op=doc")) return "<html><body><div id=content><p>ПРИГОВОР</p></div></body></html>";
+        return "<html><body>Введите код с картинки</body></html>";
+    }
+
+    private static String row(int id, String section, String info, boolean withAct) {
+        return "<tr><td>1.</td><td><a href='/modules.php?name=sud_delo&srv_num=1&name_op=case&case_id=" + id
+                + "&case_uid=u&delo_id=" + section + "'><u>1-" + id + "/2026</u></a></td><td>10:00</td><td></td><td>" + info
+                + "</td><td>Судья</td><td></td><td>" + (withAct
+                ? "<a href='/modules.php?name=sud_delo&name_op=doc&number=9&delo_id=1540006'>акт</a>" : "") + "</td></tr>";
+    }
+
+    private static String card(String date, String result) {
+        return "<html><head><meta charset=utf-8></head><body><div id=cont1><table>"
+                + "<tr><td><b>Уникальный идентификатор дела</b></td><td>00RS0000-01-2026-000001-01</td></tr>"
+                + "<tr><td><b>Дата поступления</b></td><td>03.08.2026</td></tr>"
+                + "<tr><td><b>Дата рассмотрения</b></td><td>" + date + "</td></tr>"
+                + "<tr><td><b>Результат рассмотрения</b></td><td>" + result + "</td></tr></table></div></body></html>";
+    }
+
+    private static CriminalArticle article(int number, int part) {
+        CriminalArticle article = new CriminalArticle();
+        article.setArticle(number);
+        article.setPart(part);
+        return article;
+    }
+
+    @Test
+    void findsDecidedCaseWithItsTextWithoutTheSearchForm() {
+        assertTrue(HearingListStrategy.isApplicable(cc, SearchRequest.getInstance(), null));
+        HearingListStrategy strategy = new HearingListStrategy(cc);
+        strategy.run();
+
+        assertEquals(Issue.SUCCESS, cc.getIssue());
+        assertEquals(1, strategy.getResultCases().size(), "undecided, other-article and appeal cases are left out");
+        Case found = strategy.getResultCases().iterator().next();
+        assertEquals("1-1/2026", found.getCaseNumber());
+        assertEquals("03.08.2026", found.getEntryDate());
+        assertEquals("02.09.2026", found.getResultDate());
+        assertEquals("Вынесен ПРИГОВОР", found.getDecision());
+        assertEquals("00RS0000-01-2026-000001-01", found.getCUI());
+        assertTrue(found.getText().contains("ПРИГОВОР"));
+        assertTrue(found.getLinks().containsKey(LinkType.TEXT), "the link is only in the second day's list");
+    }
+
+    @Test
+    void matchesArticleTheWayTheSearchDoes() {
+        Case _case = new Case();
+        _case.setNames("Иванов - ст. 30 ч.3, ст.228.1 ч.4 п.г УК РФ");
+        assertTrue(HearingListStrategy.matchesArticle(_case, article(228, 0), SoftStrictMode.SOFT_MODE));
+        assertFalse(HearingListStrategy.matchesArticle(_case, article(228, 0), SoftStrictMode.STRICT_MODE));
+        assertFalse(HearingListStrategy.matchesArticle(_case, article(228, 4), SoftStrictMode.SOFT_MODE));
+        CriminalArticle sale = article(228, 4);
+        sale.setSubArticle(1);
+        assertTrue(HearingListStrategy.matchesArticle(_case, sale, SoftStrictMode.SOFT_MODE));
+        assertFalse(HearingListStrategy.matchesArticle(_case, article(30, 1), SoftStrictMode.SOFT_MODE));
+    }
+
+    @Test
+    void leavesOtherRequestsToTheSearch() {
+        SearchRequest request = SearchRequest.getInstance();
+        assertFalse(HearingListStrategy.isApplicable(cc, request, "false"));
+        request.setInstanceList(new Instance[]{Instance.FIRST, Instance.APPELLATION});
+        assertFalse(HearingListStrategy.isApplicable(cc, request, null));
+        request.setInstanceList(new Instance[]{Instance.FIRST});
+        cc.setSearchPattern(SearchPattern.VNKOD_PATTERN);
+        assertFalse(HearingListStrategy.isApplicable(cc, request, null));
+    }
+
+    @Test
+    void tellsEmptyDayFromErrorPage() {
+        assertTrue(HearingListParser.isHearingList(Jsoup.parse("<div>На 13.09.2026 дел не назначено</div>")));
+        assertTrue(HearingListParser.isHearingList(Jsoup.parse(HEAD)));
+        assertFalse(HearingListParser.isHearingList(Jsoup.parse("<h1>504 Gateway Time-out</h1>")));
+        assertFalse(HearingListParser.isHearingList(Jsoup.parse("")));
+    }
+
+    @Test
+    void doesNotAskForDaysThatHaveNotCome() {
+        List<LocalDate> days = HearingListStrategy.days("30.09.2026", "31.12.2026", LocalDate.of(2026, 10, 2));
+        assertEquals(List.of(LocalDate.of(2026, 9, 30), LocalDate.of(2026, 10, 1), LocalDate.of(2026, 10, 2)), days);
+    }
+}

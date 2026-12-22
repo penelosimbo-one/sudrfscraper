@@ -36,6 +36,10 @@ public class Case {
     @JsonIgnore
     @Setter
     private String textUrl;
+    /** The card has been read already, so the text stage must not ask the court for it again. */
+    @JsonIgnore
+    @Setter
+    private boolean metaLoaded = false;
     @Getter
     private final HashMap<ConnectionType, String> connectedLinks = new HashMap<>();
 

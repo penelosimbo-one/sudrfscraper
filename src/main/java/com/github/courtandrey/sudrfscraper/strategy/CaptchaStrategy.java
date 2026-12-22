@@ -14,6 +14,9 @@ import org.openqa.selenium.TimeoutException;
 import static com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Issue.*;
 
 public class CaptchaStrategy extends ConnectionSUDRFStrategy {
+    /** One captcha at a time: the dialog and the remembered answer are shared by all courts. */
+    private static final Object CAPTCHA_DIALOG = new Object();
+
     private boolean didWellItWorkedOnceUsed = false;
     public CaptchaStrategy(CourtConfiguration cc) {
         super(cc);
@@ -26,6 +29,12 @@ public class CaptchaStrategy extends ConnectionSUDRFStrategy {
 
     @Override
     public void run() {
+        synchronized (CAPTCHA_DIALOG) {
+            search();
+        }
+    }
+
+    private void search() {
         for (Instance i: SearchRequest.getInstance().getInstanceList()) {
             currentInstance = i;
             if (!checkArticleAndInstance(i)) continue;

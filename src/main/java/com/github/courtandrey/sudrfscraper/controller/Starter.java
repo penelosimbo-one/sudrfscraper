@@ -330,6 +330,14 @@ public class Starter {
                 .filter(x -> x.isSingleStrategy() && x.getStrategyName() != StrategyName.CAPTCHA_STRATEGY
                         && x.getStrategyName() != StrategyName.END_STRATEGY && x.getStrategyName() != StrategyName.MOSGORSUD_STRATEGY).toList());
 
+        // Captcha courts go one by one because a person has to answer them. Those read through
+        // hearing lists need nobody, so they join the common pool.
+        List<CourtConfiguration> byHearingLists = singleCCS.stream()
+                .filter(x -> x.getStrategyName() == StrategyName.CAPTCHA_STRATEGY
+                        && HearingListStrategy.isApplicable(x, SearchRequest.getInstance())).toList();
+        singleCCS.removeAll(byHearingLists);
+        mainCCS.addAll(byHearingLists);
+
         if (ignoreInactive) {
             mainCCS = mainCCS.stream().filter(x -> x.getIssue() != Issue.INACTIVE_COURT
                     && x.getIssue() != Issue.INACTIVE_MODULE).collect(Collectors.toList());
@@ -456,7 +464,8 @@ public class Starter {
                 return new PrimaryStrategy(cc);
             }
             case CAPTCHA_STRATEGY -> {
-                return new CaptchaStrategy(cc);
+                return HearingListStrategy.isApplicable(cc, SearchRequest.getInstance())
+                        ? new HearingListStrategy(cc) : new CaptchaStrategy(cc);
             }
             case END_STRATEGY -> {
                 return new EndStrategy(cc);

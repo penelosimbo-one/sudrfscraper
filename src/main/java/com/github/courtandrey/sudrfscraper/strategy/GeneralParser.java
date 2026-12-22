@@ -147,18 +147,7 @@ public class GeneralParser extends ConnectorParser{
             }
             url = _case.getLinks().get(LinkType.META);
             if (url != null) {
-                try {
-                    Document doc = connector.getDocument(url);
-                    CaseParsingResultBox result = metaParser.parseMeta(_case, doc);
-                    if (result.getCps() == CaseParsingResult.COURT_DOWN) throw new CourtIsDownException();
-                    if (result.getCps() == CaseParsingResult.CASE_COULD_NOT_BE_PARSED) throw new IOException();
-                }
-                catch (CourtIsDownException e){
-                    SimpleLogger.log(LoggingLevel.DEBUG, "Court is possibly down. Couldn't parse meta: " + url);
-                }
-                catch (IOException e) {
-                    SimpleLogger.log(LoggingLevel.DEBUG, "Meta is not parsed: " + url);
-                }
+                if (!_case.isMetaLoaded()) loadMeta(_case);
             } else {
                 SimpleLogger.log(LoggingLevel.WARNING, "Couldn't find link to meta for: " + cc.getSearchString());
             }
@@ -169,6 +158,26 @@ public class GeneralParser extends ConnectorParser{
             _case.setFormed(true);
         }
         return cases;
+    }
+
+    /** Reads the case card into the case. Returns the page, or null if the court did not give one. */
+    Document loadMeta(Case _case) {
+        String url = _case.getLinks().get(LinkType.META);
+        Document doc = null;
+        try {
+            doc = connector.getDocument(url);
+            CaseParsingResultBox result = metaParser.parseMeta(_case, doc);
+            if (result.getCps() == CaseParsingResult.COURT_DOWN) throw new CourtIsDownException();
+            if (result.getCps() == CaseParsingResult.CASE_COULD_NOT_BE_PARSED) throw new IOException();
+        }
+        catch (CourtIsDownException e){
+            SimpleLogger.log(LoggingLevel.DEBUG, "Court is possibly down. Couldn't parse meta: " + url);
+            return null;
+        }
+        catch (IOException e) {
+            SimpleLogger.log(LoggingLevel.DEBUG, "Meta is not parsed: " + url);
+        }
+        return doc;
     }
 
     private String getText(String href) {
