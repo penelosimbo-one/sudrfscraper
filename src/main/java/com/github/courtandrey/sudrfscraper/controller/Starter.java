@@ -389,7 +389,10 @@ public class Starter {
 
         ThreadPoolExecutor seleniumExecutor = new StrategyThreadPoolExecutor(1, 1,
                 10, TimeUnit.MINUTES, new ArrayBlockingQueue<>(singleCCS.size()), this);
-        ThreadPoolExecutor mainExecutor = new StrategyThreadPoolExecutor(2, 4,
+        // Threads only keep the common request rate up while slow courts are answering; the rate
+        // itself is set by RequestPacer, so more threads do not mean more requests per second.
+        int requestThreads = RequestPacer.threads();
+        ThreadPoolExecutor mainExecutor = new StrategyThreadPoolExecutor(requestThreads, requestThreads,
                 10, TimeUnit.MINUTES, new ArrayBlockingQueue<>(mainCCS.size()), this);
 
         courts = mainCCS.size() + singleCCS.size();

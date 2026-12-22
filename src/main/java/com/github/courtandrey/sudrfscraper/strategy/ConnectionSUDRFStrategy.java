@@ -9,15 +9,10 @@ import com.github.courtandrey.sudrfscraper.dump.model.Case;
 import com.github.courtandrey.sudrfscraper.service.CasesPipeLineFactory;
 import com.github.courtandrey.sudrfscraper.service.logger.Message;
 import com.github.courtandrey.sudrfscraper.service.logger.LoggingLevel;
+import com.github.courtandrey.sudrfscraper.service.CourtClient;
 import com.github.courtandrey.sudrfscraper.service.SeleniumHelper;
 import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
 import com.github.courtandrey.sudrfscraper.service.ThreadHelper;
-import org.apache.http.HttpResponse;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.util.EntityUtils;
 import org.jsoup.HttpStatusException;
 import org.jsoup.Jsoup;
 import org.openqa.selenium.TimeoutException;
@@ -160,16 +155,8 @@ public abstract class ConnectionSUDRFStrategy extends SUDRFStrategy {
 
     private void connectJsoup() {
         try {
-            try(CloseableHttpClient httpClient =  HttpClients.custom().disableAutomaticRetries().
-                    setDefaultRequestConfig(RequestConfig.custom()
-                            .setConnectTimeout(60*1000)
-                            .setConnectionRequestTimeout(60*1000)
-                            .setSocketTimeout(60*1000).build()).build()) {
-                HttpGet get = requestBuilder.get(urls[indexUrl]);
-                HttpResponse response = httpClient.execute(get);
-                String htmlString = EntityUtils.toString(response.getEntity());
-                currentDocument = Jsoup.parse(htmlString);
-            }
+            currentDocument = Jsoup.parse(
+                    CourtClient.getInstance().getPage(requestBuilder.get(urls[indexUrl]), 60*1000));
         } catch (SocketException | HttpStatusException | UnknownHostException e) {
             if (unravel > 0) {
                 ThreadHelper.sleep(5);

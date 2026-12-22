@@ -67,6 +67,7 @@ public class CaptchaPropertiesConfigurator {
         Document document = null;
         for (int i = 0; i < 10; i++) {
             try {
+                RequestPacer.getInstance().acquire();
                 document = Jsoup.connect(urlFprCaptcha).userAgent(UA.toString()).get();
                 break;
             } catch (IOException e) {

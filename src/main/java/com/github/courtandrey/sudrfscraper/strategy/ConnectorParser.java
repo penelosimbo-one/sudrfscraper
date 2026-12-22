@@ -5,16 +5,11 @@ import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Cour
 import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.SearchPattern;
 import com.github.courtandrey.sudrfscraper.dump.model.Case;
 import com.github.courtandrey.sudrfscraper.service.CasesPipeLine;
+import com.github.courtandrey.sudrfscraper.service.CourtClient;
 import com.github.courtandrey.sudrfscraper.service.SeleniumHelper;
 import com.github.courtandrey.sudrfscraper.service.logger.LoggingLevel;
 import com.github.courtandrey.sudrfscraper.service.logger.Message;
 import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
-import org.apache.http.HttpResponse;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.util.EntityUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -34,17 +29,7 @@ public abstract class ConnectorParser implements Parser{
     }
 
     String getRequestText(String url) throws IOException {
-        try(CloseableHttpClient httpClient =  HttpClients.custom().disableAutomaticRetries().
-                setDefaultRequestConfig(RequestConfig.custom()
-                        .setConnectTimeout(30*1000)
-                        .setConnectionRequestTimeout(30*1000)
-                        .setSocketTimeout(30*1000).build()).build()) {
-            HttpGet get = builder.get(url);
-            HttpResponse response = httpClient.execute(get);
-            String htmlString = EntityUtils.toString(response.getEntity());
-            Document decision = Jsoup.parse(htmlString);
-            return parseText(decision);
-        }
+        return parseText(Jsoup.parse(CourtClient.getInstance().getPage(builder.get(url), 30*1000)));
     }
 
     String getSeleniumText(String href) {

@@ -1,13 +1,8 @@
 package com.github.courtandrey.sudrfscraper.strategy;
 
 import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.CourtConfiguration;
+import com.github.courtandrey.sudrfscraper.service.CourtClient;
 import com.github.courtandrey.sudrfscraper.service.SeleniumHelper;
-import org.apache.http.HttpResponse;
-import org.apache.http.client.config.RequestConfig;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.util.EntityUtils;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 
@@ -35,16 +30,7 @@ public class Connector {
     }
 
     Document getRequestText(String url) throws IOException {
-        try(CloseableHttpClient httpClient =  HttpClients.custom().disableAutomaticRetries().
-                setDefaultRequestConfig(RequestConfig.custom()
-                        .setConnectTimeout(30*1000)
-                        .setConnectionRequestTimeout(30*1000)
-                        .setSocketTimeout(30*1000).build()).build()) {
-            HttpGet get = builder.get(url);
-            HttpResponse response = httpClient.execute(get);
-            String htmlString = EntityUtils.toString(response.getEntity());
-            return Jsoup.parse(htmlString);
-        }
+        return Jsoup.parse(CourtClient.getInstance().getPage(builder.get(url), 30*1000));
     }
 
     Document getSeleniumText(String href) {

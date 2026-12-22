@@ -110,6 +110,12 @@ public class SeleniumHelper {
     public synchronized String getPage(String sourceUrl, Integer waitTime) {
         if (wd == null) reset();
 
+        try {
+            RequestPacer.getInstance().acquire();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new TimeoutException("Interrupted while waiting for the request's turn");
+        }
         wd.get(sourceUrl.replaceFirst("http","https"));
 
         if (waitTime != null) {
