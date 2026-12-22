@@ -40,7 +40,7 @@ public class Connector {
                         .setConnectTimeout(30*1000)
                         .setConnectionRequestTimeout(30*1000)
                         .setSocketTimeout(30*1000).build()).build()) {
-            HttpGet get = builder.get(url,courtConfiguration.getSearchString().replace("http://",""));
+            HttpGet get = builder.get(url);
             HttpResponse response = httpClient.execute(get);
             String htmlString = EntityUtils.toString(response.getEntity());
             return Jsoup.parse(htmlString);

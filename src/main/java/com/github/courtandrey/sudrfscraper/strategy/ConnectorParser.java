@@ -39,7 +39,7 @@ public abstract class ConnectorParser implements Parser{
                         .setConnectTimeout(30*1000)
                         .setConnectionRequestTimeout(30*1000)
                         .setSocketTimeout(30*1000).build()).build()) {
-            HttpGet get = builder.get(url,cc.getSearchString().replace("http://",""));
+            HttpGet get = builder.get(url);
             HttpResponse response = httpClient.execute(get);
             String htmlString = EntityUtils.toString(response.getEntity());
             Document decision = Jsoup.parse(htmlString);

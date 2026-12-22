@@ -16,10 +16,10 @@ public class RequestBuilder {
         else aFor = RequestFor.GENERAL;
     }
 
-    public HttpGet get(String url, String host) {
+    public HttpGet get(String url) {
         switch (aFor) {
             case GENERAL -> {
-                return getGeneral(url,host);
+                return getGeneral(url);
             }
             case MOSGORSUD -> {
                 return getMosgorsud(url);
@@ -28,12 +28,14 @@ public class RequestBuilder {
         throw new UnsupportedOperationException("Unknown enum RequestFor type");
     }
 
-    private HttpGet getGeneral(String url, String host) {
+    // No Host header here on purpose: the client fills it in for every hop. Courts moved from
+    // court--region.sudrf.ru to court.region.sudrf.ru, and a hand-set old name survived the
+    // redirect, so the new server kept redirecting the request to itself.
+    private HttpGet getGeneral(String url) {
         HttpGet get = new HttpGet(url);
         get.setHeader("User-Agent", Constant.UA.toString());
         get.setHeader("Upgrade-Insecure-Requests","1");
         get.setHeader("Connection","keep-alive");
-        get.setHeader("Host",host);
         get.setHeader("Accept","text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8");
         get.setHeader("Accept_Language","en-US,en;q=0.5");
         get.setHeader("Accept-Encoding","gzip, deflate, br");
