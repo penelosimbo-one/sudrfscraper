@@ -13,6 +13,7 @@ import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.C
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CriminalArticle;
 import com.github.courtandrey.sudrfscraper.dump.model.Case;
 import com.github.courtandrey.sudrfscraper.dump.model.LinkType;
+import com.github.courtandrey.sudrfscraper.service.ConfigurationHelper;
 import com.github.courtandrey.sudrfscraper.service.SoftStrictFilterer.SoftStrictMode;
 import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
 import com.sun.net.httpserver.HttpServer;
@@ -45,6 +46,8 @@ class HearingListStrategyTest {
     private volatile boolean cutFirstList;
     private static volatile boolean severalBuildings;
     private static volatile boolean secondLayout;
+    private static volatile String searchAnswer;
+    private static final java.util.concurrent.atomic.AtomicInteger searches = new java.util.concurrent.atomic.AtomicInteger();
     private HttpServer server;
     private CourtConfiguration cc;
 
@@ -53,6 +56,8 @@ class HearingListStrategyTest {
         HearingListStrategy.retryPauseMs = 0;
         severalBuildings = false;
         secondLayout = false;
+        searchAnswer = "Введите код с картинки";
+        searches.set(0);
         SimpleLogger.initLogger();
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/", exchange -> {
@@ -78,6 +83,9 @@ class HearingListStrategyTest {
         cc.setSearchPattern(SearchPattern.PRIMARY_PATTERN);
         cc.setConnection(Connection.REQUEST);
         cc.setHasCaptcha(true);
+        cc.setCaptchaCheckedOn(LocalDate.now().toString());
+        cc.setWorkingUrl(new java.util.HashMap<>());
+        cc.setVnkod("00RS0000");
         cc.setSearchString("http://127.0.0.1:" + server.getAddress().getPort());
         SearchRequest request = SearchRequest.getInstance();
         request.setArticle(null); // the request is one per process and refuses to change the field under an article
@@ -113,7 +121,8 @@ class HearingListStrategyTest {
         if (query.contains("case_id=2&")) return card("", "");
         if (query.contains("case_id=5&") || query.contains("case_id=6&")) return card("01.09.2026", "Иск УДОВЛЕТВОРЕН");
         if (query.contains("name_op=doc")) return "<html><body><div id=content><p>ПРИГОВОР</p></div></body></html>";
-        return "<html><body>Введите код с картинки</body></html>";
+        searches.incrementAndGet();
+        return "<html><body>" + searchAnswer + "</body></html>";
     }
 
     /** The layout of the courts that used to need Firefox: nine columns, other parameter names. */
@@ -311,6 +320,55 @@ class HearingListStrategyTest {
         assertFalse(HearingListParser.isHearingList(Jsoup.parse("<h1>504 Gateway Time-out</h1>")));
         assertFalse(HearingListParser.isHearingList(Jsoup.parse("")));
         assertFalse(HearingListParser.isHearingList(Jsoup.parse("найдете список дел, назначенных к слушанию на текущий день")));
+    }
+
+    @Test
+    void learnsThatTheCaptchaIsGoneAndUsesTheSearch() {
+        cc.setCaptchaCheckedOn(LocalDate.now().minusDays(30).toString());
+        searchAnswer = "Данных по запросу не обнаружено";
+        HearingListStrategy strategy = new HearingListStrategy(cc);
+        strategy.run();
+        assertFalse(cc.isHasCaptcha());
+        assertEquals(LocalDate.now().toString(), cc.getCaptchaCheckedOn());
+        assertEquals(Issue.NOT_FOUND_CASE, cc.getIssue());
+        assertTrue(strategy.getResultCases().isEmpty(), "the lists, which do have cases, were not read");
+    }
+
+    @Test
+    void asksOnceAndKeepsTheMarkWhileTheCaptchaIsThere() {
+        cc.setCaptchaCheckedOn(null);
+        new HearingListStrategy(cc).run();
+        assertTrue(cc.isHasCaptcha());
+        assertEquals(LocalDate.now().toString(), cc.getCaptchaCheckedOn());
+        assertEquals(Issue.SUCCESS, cc.getIssue(), "read through the lists");
+        assertEquals(1, searches.get());
+        new HearingListStrategy(cc).run();
+        assertEquals(1, searches.get(), "a fresh mark is trusted");
+    }
+
+    @Test
+    void doesNotTakeAFormOrAnErrorPageForAnOpenSearch() {
+        cc.setCaptchaCheckedOn(null);
+        searchAnswer = "Номер дела Дата поступления Найти";
+        new HearingListStrategy(cc).run();
+        assertTrue(cc.isHasCaptcha());
+        assertNull(cc.getCaptchaCheckedOn(), "nothing was learnt, so ask next time");
+        assertEquals(Issue.SUCCESS, cc.getIssue());
+    }
+
+    @Test
+    void marksAnOpenCourtThatStartedAskingForACaptcha() {
+        cc.setHasCaptcha(false);
+        cc.setCaptchaCheckedOn(null);
+        cc.setStrategyName(StrategyName.PRIMARY_STRATEGY);
+        new PrimaryStrategy(cc).run();
+        assertEquals(Issue.CAPTCHA, cc.getIssue());
+        assertTrue(cc.isHasCaptcha());
+        ConfigurationHelper.analyzeIssues(List.of(cc));
+        assertEquals(StrategyName.CAPTCHA_STRATEGY, cc.getStrategyName(), "the second lap reads it another way");
+        new HearingListStrategy(cc).run();
+        assertEquals(Issue.SUCCESS, cc.getIssue());
+        assertEquals(1, searches.get());
     }
 
     @Test

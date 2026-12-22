@@ -201,7 +201,7 @@ public abstract class SUDRFStrategy implements Runnable{
         return false;
     }
 
-    private final IssueByTextIdentifier identifier = new IssueByTextIdentifier();
+    protected final IssueByTextIdentifier identifier = new IssueByTextIdentifier();
 
     protected void checkText(String text) {
         Issue identified = identifier.checkText(text, cc.getConnection());

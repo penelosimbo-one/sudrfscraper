@@ -37,7 +37,8 @@ import java.util.regex.Pattern;
  * <p>
  * The court also publishes, with no captcha, the list of cases heard on a given date. A case is
  * decided at a hearing, so the lists of all the days of the period contain the cases decided in
- * it. The captcha itself is not touched. The price is one request per court per day, where the
+ * it. The captcha itself is not touched. A court whose mark is old is first asked once whether
+ * the search is open again, see {@link CaptchaStrategy#doneBySearch}. The price is one request per court per day, where the
  * search needs a few requests for any period.
  * <p>
  * If the court gives no list at all, the search with a person entering the captcha is used, as
@@ -98,6 +99,7 @@ public class HearingListStrategy extends CaptchaStrategy {
 
     @Override
     public void run() {
+        if (doneBySearch()) return;
         currentInstance = Instance.FIRST;
         List<LocalDate> days = days(request.getResultDateFrom(), request.getResultDateTill(), LocalDate.now());
         SimpleLogger.log(LoggingLevel.INFO, "Court " + cc.getName() + " has a captcha, reading hearing lists for "

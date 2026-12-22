@@ -3,10 +3,13 @@ package com.github.courtandrey.sudrfscraper.configuration.courtconfiguration;
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.Field;
+import com.github.courtandrey.sudrfscraper.service.logger.LoggingLevel;
 import com.github.courtandrey.sudrfscraper.service.logger.Message;
+import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
 import com.github.courtandrey.sudrfscraper.strategy.Connection;
 import lombok.Data;
 
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Objects;
 
@@ -25,6 +28,27 @@ public class CourtConfiguration {
     private String name;
     private Connection connection;
     private boolean hasCaptcha;
+    /** ISO date on which the court's own answer last confirmed {@link #hasCaptcha}; null if it never did. */
+    private String captchaCheckedOn;
+
+    /** Courts turn the captcha on and off, so a mark is a hint with an age, not a fact. */
+    private static final int CAPTCHA_RECHECK_DAYS = 30;
+
+    /** Records what the court has just answered. */
+    public void markCaptcha(boolean asked, LocalDate today) {
+        if (hasCaptcha != asked) {
+            SimpleLogger.log(LoggingLevel.INFO, "Captcha mark changed: " + name + (asked ? " asks for it now" : " no longer asks for it"));
+        }
+        hasCaptcha = asked;
+        captchaCheckedOn = today.toString();
+    }
+
+    /** Whether a court marked with a captcha should be asked again if it still has one. */
+    public boolean needsCaptchaCheck(LocalDate today) {
+        return hasCaptcha && (captchaCheckedOn == null
+                || !LocalDate.parse(captchaCheckedOn).plusDays(CAPTCHA_RECHECK_DAYS).isAfter(today));
+    }
+
     @JsonIgnore
     public void putWorkingUrl(Field field, String value) {
         workingUrl.put(field,value);

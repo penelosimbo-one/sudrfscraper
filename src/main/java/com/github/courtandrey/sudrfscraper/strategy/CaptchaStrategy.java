@@ -9,7 +9,12 @@ import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Issu
 import com.github.courtandrey.sudrfscraper.service.logger.LoggingLevel;
 import com.github.courtandrey.sudrfscraper.service.logger.Message;
 import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
+import org.jsoup.nodes.Document;
 import org.openqa.selenium.TimeoutException;
+
+import java.io.IOException;
+import java.time.LocalDate;
+import java.util.Arrays;
 
 import static com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Issue.*;
 
@@ -29,9 +34,51 @@ public class CaptchaStrategy extends ConnectionSUDRFStrategy {
 
     @Override
     public void run() {
+        if (doneBySearch()) return;
         synchronized (CAPTCHA_DIALOG) {
             search();
         }
+    }
+
+    /**
+     * If the mark is old, sends the search once without a captcha. A court that answers it has
+     * dropped the captcha: the ordinary search does the work, and true is returned.
+     */
+    protected boolean doneBySearch() {
+        if (!cc.needsCaptchaCheck(LocalDate.now()) || !answersWithoutCaptcha()) return false;
+        cc.markCaptcha(false, LocalDate.now());
+        PrimaryStrategy search = new PrimaryStrategy(cc);
+        search.run();
+        // Another form of the same court may still ask.
+        if (cc.isHasCaptcha()) {
+            cc.setIssue(null);
+            return false;
+        }
+        resultCases = search.getResultCases();
+        issue = search.issue;
+        finalIssue = search.finalIssue;
+        return true;
+    }
+
+    private boolean answersWithoutCaptcha() {
+        Instance instance = Arrays.stream(request.getInstanceList()).filter(this::checkArticleAndInstance).findFirst().orElse(null);
+        if (instance == null) return false;
+        createUrls(instance);
+        for (String url : urls) {
+            try {
+                Document answer = ((GeneralParser) parser).connector.getDocument(url.replaceAll("&captcha(id)?=[^&]*", ""));
+                Issue answered = identifier.checkText(answer.text(), cc.getConnection());
+                if (answered == Issue.CAPTCHA) {
+                    cc.markCaptcha(true, LocalDate.now());
+                    return false;
+                }
+                // Stricter than the search itself: a form or an error page must not pass for an answer.
+                if (answered == Issue.NOT_FOUND_CASE || answer.text().contains("Всего по запросу найдено")) return true;
+            } catch (IOException e) {
+                SimpleLogger.log(LoggingLevel.INFO, "Captcha not checked: " + cc.getName() + ": " + e.getMessage());
+            }
+        }
+        return false;
     }
 
     private void search() {
