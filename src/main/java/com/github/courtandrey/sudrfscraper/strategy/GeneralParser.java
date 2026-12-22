@@ -165,7 +165,13 @@ public class GeneralParser extends ConnectorParser{
         String url = _case.getLinks().get(LinkType.META);
         Document doc = null;
         try {
-            doc = connector.getDocument(url);
+            try {
+                doc = connector.getDocument(url);
+            } catch (IOException e) {
+                // About 2 cards in 100 fail once and open on the next try. Without the card the
+                // case has no steps and sides, and a case from a hearing list is lost.
+                doc = connector.getDocument(url);
+            }
             CaseParsingResultBox result = metaParser.parseMeta(_case, doc);
             if (result.getCps() == CaseParsingResult.COURT_DOWN) throw new CourtIsDownException();
             if (result.getCps() == CaseParsingResult.CASE_COULD_NOT_BE_PARSED) throw new IOException();

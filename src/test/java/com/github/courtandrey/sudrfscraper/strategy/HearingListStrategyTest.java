@@ -5,8 +5,11 @@ import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Issu
 import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.Level;
 import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.SearchPattern;
 import com.github.courtandrey.sudrfscraper.configuration.courtconfiguration.StrategyName;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.Field;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.Instance;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.SearchRequest;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CASArticle;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CivilArticle;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CriminalArticle;
 import com.github.courtandrey.sudrfscraper.dump.model.Case;
 import com.github.courtandrey.sudrfscraper.dump.model.LinkType;
@@ -33,6 +36,12 @@ class HearingListStrategyTest {
             + "Список дел, назначенных к слушанию на 01.09.2026<table id=tablcont>"
             + "<tr><td>№</td><td>Номер дела</td><td>Время</td><td>Зал</td><td>Информация</td><td>Судья</td><td>Результат</td><td>Акты</td></tr>"
             + "<tr><td colspan=8><b>Уголовные дела - первая инстанция</b></td></tr>";
+    private static final String INHERITANCE = "КАТЕГОРИЯ: Споры, связанные с наследственными отношениями → "
+            + "Споры, связанные с наследованием имущества → иные, связанные с наследованием имущества "
+            + "ИСТЕЦ(ЗАЯВИТЕЛЬ): Иванов ОТВЕТЧИК: Администрация";
+    private static final String LOAN = "КАТЕГОРИЯ: Споры, связанные с имущественными правами → "
+            + "Иски о взыскании сумм по договору займа ИСТЕЦ(ЗАЯВИТЕЛЬ): ООО Наследование имущества ОТВЕТЧИК: Петров";
+    private volatile boolean cutFirstCard;
     private HttpServer server;
     private CourtConfiguration cc;
 
@@ -43,6 +52,13 @@ class HearingListStrategyTest {
         server.createContext("/", exchange -> {
             String query = URLDecoder.decode(exchange.getRequestURI().getRawQuery(), StandardCharsets.UTF_8);
             byte[] body = page(query).getBytes(StandardCharsets.UTF_8);
+            if (cutFirstCard && query.contains("name_op=case")) {
+                cutFirstCard = false;
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body, 0, 10);
+                exchange.close();
+                return;
+            }
             exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
             exchange.sendResponseHeaders(200, body.length);
             exchange.getResponseBody().write(body);
@@ -58,6 +74,8 @@ class HearingListStrategyTest {
         cc.setHasCaptcha(true);
         cc.setSearchString("http://127.0.0.1:" + server.getAddress().getPort());
         SearchRequest request = SearchRequest.getInstance();
+        request.setArticle(null); // the request is one per process and refuses to change the field under an article
+        request.setField(Field.CRIMINAL);
         request.setArticle(article(228, 0));
         request.setInstanceList(new Instance[]{Instance.FIRST});
         request.setResultDateFrom(LocalDate.of(2026, 9, 1));
@@ -74,11 +92,15 @@ class HearingListStrategyTest {
             return HEAD + row(1, "1540006&new=", "Иванов - ст.228 ч.2 УК РФ", false)
                     + row(2, "1540006&new=", "Петров - ст.228 ч.1 УК РФ", false)
                     + row(3, "1540006&new=", "Сидоров - ст.158 ч.1 УК РФ", false)
-                    + row(4, "1540006&new=4", "Апелляция - ст.228 ч.1 УК РФ", false) + "</table>";
+                    + row(4, "1540006&new=4", "Апелляция - ст.228 ч.1 УК РФ", false)
+                    + row(5, "1540005&new=", INHERITANCE, true)
+                    + row(6, "1540005&new=", LOAN, true)
+                    + row(7, "5&new=5", INHERITANCE, true) + "</table>";
         }
         if (query.contains("H_date=02.09.2026")) return HEAD + row(1, "1540006&new=", "Иванов - ст.228 ч.2 УК РФ", true) + "</table>";
         if (query.contains("case_id=1&")) return card("02.09.2026", "Вынесен ПРИГОВОР");
         if (query.contains("case_id=2&")) return card("", "");
+        if (query.contains("case_id=5&") || query.contains("case_id=6&")) return card("01.09.2026", "Иск УДОВЛЕТВОРЕН");
         if (query.contains("name_op=doc")) return "<html><body><div id=content><p>ПРИГОВОР</p></div></body></html>";
         return "<html><body>Введите код с картинки</body></html>";
     }
@@ -134,6 +156,43 @@ class HearingListStrategyTest {
         sale.setSubArticle(1);
         assertTrue(HearingListStrategy.matchesArticle(_case, sale, SoftStrictMode.SOFT_MODE));
         assertFalse(HearingListStrategy.matchesArticle(_case, article(30, 1), SoftStrictMode.SOFT_MODE));
+    }
+
+    @Test
+    void asksAgainForACardThatFailedOnce() {
+        cutFirstCard = true;
+        HearingListStrategy strategy = new HearingListStrategy(cc);
+        strategy.run();
+
+        assertFalse(cutFirstCard, "the failure did happen");
+        assertEquals(1, strategy.getResultCases().size());
+    }
+
+    @Test
+    void findsCivilCasesByCategory() {
+        SearchRequest.getInstance().setArticle(null);
+        SearchRequest.getInstance().setField(Field.CIVIL);
+        SearchRequest.getInstance().setArticle(new CivilArticle("Споры, связанные  с наследственными отношениями", ""));
+        assertTrue(HearingListStrategy.isApplicable(cc, SearchRequest.getInstance(), null));
+        HearingListStrategy strategy = new HearingListStrategy(cc);
+        strategy.run();
+
+        assertEquals(1, strategy.getResultCases().size(), "criminal, other-category and appeal cases are left out");
+        assertEquals("1-5/2026", strategy.getResultCases().iterator().next().getCaseNumber());
+    }
+
+    @Test
+    void searchesTheCategoryAndNotTheParties() {
+        assertTrue(HearingListStrategy.matchesCategory(INHERITANCE, "Иные, связанные с наследованием имущества"));
+        assertTrue(HearingListStrategy.matchesCategory(INHERITANCE, "наследств"));
+        assertFalse(HearingListStrategy.matchesCategory(LOAN, "наследование имущества"));
+        assertTrue(HearingListStrategy.matchesCategory("КАТЕГОРИЯ: О взыскании налогов и сборов", "налогов и сборов"));
+        assertFalse(HearingListStrategy.matchesCategory("КАТЕГОРИЯ: О взыскании налогов АДМ. ИСТЕЦ: ФНС по сборам", "сборам"));
+        assertFalse(HearingListStrategy.matchesCategory("Информация скрыта", "наследств"));
+        Case tax = new Case();
+        tax.setNames("КАТЕГОРИЯ: О взыскании налогов и сборов АДМ. ИСТЕЦ: ФНС");
+        assertTrue(HearingListStrategy.matchesArticle(tax, new CASArticle("О взыскании налогов и сборов", ""), SoftStrictMode.SOFT_MODE));
+        assertTrue(HearingListStrategy.matchesArticle(tax, new CivilArticle(), SoftStrictMode.SOFT_MODE), "no category asked");
     }
 
     @Test

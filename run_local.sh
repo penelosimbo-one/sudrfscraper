@@ -13,6 +13,20 @@ mkdir -p "$DATA/$RES" "$DATA/results"
 # Static resources follow the checkout; run state is copied once and then kept.
 rsync -a --exclude config/ --exclude captcha/ --exclude application.properties "$REPO/$RES/" "$DATA/$RES/"
 rsync -a --ignore-existing "$REPO/$RES/config" "$REPO/$RES/captcha" "$REPO/$RES/application.properties" "$DATA/$RES/"
+# The kept court config holds run state, so courts added to the checkout later are appended to it.
+python3 -I - "$REPO/$RES/config" "$DATA/$RES/config" <<'PY'
+import json, os, sys
+source, kept = sys.argv[1:]
+for name in ("config_sudrf.json", "config_sudrf_base.json"):
+    courts = json.load(open(os.path.join(kept, name), encoding="utf-8"))
+    known = {court["id"] for court in courts}
+    new = [c for c in json.load(open(os.path.join(source, name), encoding="utf-8")) if c["id"] not in known]
+    if new:
+        target = os.path.join(kept, name)
+        with open(target + ".new", "w", encoding="utf-8") as out:
+            json.dump(courts + new, out, ensure_ascii=False, separators=(",", ":"))
+        os.replace(target + ".new", target)
+PY
 mkdir -p "$DATA/$RES/temp" "$DATA/$RES/courts"
 JAR="$(ls -t "$REPO"/target/*.jar | head -1)"
 cd "$DATA"

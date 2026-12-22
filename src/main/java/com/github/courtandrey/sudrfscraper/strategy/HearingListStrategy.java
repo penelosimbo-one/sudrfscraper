@@ -8,6 +8,8 @@ import com.github.courtandrey.sudrfscraper.configuration.searchrequest.Instance;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.SearchRequest;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.AdminArticle;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.Article;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CASArticle;
+import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CivilArticle;
 import com.github.courtandrey.sudrfscraper.configuration.searchrequest.article.CriminalArticle;
 import com.github.courtandrey.sudrfscraper.dump.model.Case;
 import com.github.courtandrey.sudrfscraper.dump.model.LinkType;
@@ -23,7 +25,9 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -41,6 +45,10 @@ public class HearingListStrategy extends CaptchaStrategy {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy");
     private static final String LIST_URL = "/modules.php?name=sud_delo&srv_num=1&H_date=";
 
+    // "КАТЕГОРИЯ: a → b → c ИСТЕЦ(ЗАЯВИТЕЛЬ): ... ОТВЕТЧИК: ...", in CAS rows "АДМ. ИСТЕЦ: ..."
+    private static final Pattern CATEGORY =
+            Pattern.compile("^\\s*КАТЕГОРИЯ:(.*?)(?:\\s(?:АДМ\\.\\s*)?[А-ЯЁ]{4,}(?:\\([А-ЯЁ ]+\\))?:.*)?$");
+
     private final HearingListParser listParser;
     private final SoftStrictFilterer.SoftStrictMode articleMode;
 
@@ -53,8 +61,8 @@ public class HearingListStrategy extends CaptchaStrategy {
     }
 
     /**
-     * The lists are read by result date and by the article written in the row, first instance
-     * only. Courts with several buildings (VNKOD_PATTERN) use another page layout.
+     * The lists are read by result date and by the article or category written in the row, first
+     * instance only. Courts with several buildings (VNKOD_PATTERN) use another page layout.
      */
     static boolean isApplicable(CourtConfiguration cc, SearchRequest request, String enabled) {
         if (enabled != null && enabled.trim().equalsIgnoreCase("false")) return false;
@@ -67,7 +75,7 @@ public class HearingListStrategy extends CaptchaStrategy {
         Article article = request.getArticle();
         if (article instanceof CriminalArticle criminal) return criminal.getLetter() == 0;
         if (article instanceof AdminArticle admin) return admin.getSubPart() == 0;
-        return article == null;
+        return article == null || article instanceof CivilArticle || article instanceof CASArticle;
     }
 
     public static boolean isApplicable(CourtConfiguration cc, SearchRequest request) {
@@ -146,12 +154,31 @@ public class HearingListStrategy extends CaptchaStrategy {
      * search does.
      */
     static boolean matchesArticle(Case _case, Article article, SoftStrictFilterer.SoftStrictMode mode) {
-        if (article == null) return true;
+        // A request without an article may come as an empty one.
+        if (article == null || article.isEmpty()) return true;
+        if (article instanceof CivilArticle || article instanceof CASArticle) {
+            return matchesCategory(_case.getNames(), article.getMainPart());
+        }
         if (!new SoftStrictFilterer(article.getMainPart(), mode).test(_case)) return false;
         int part = article instanceof CriminalArticle criminal ? criminal.getPart()
                 : article instanceof AdminArticle admin ? admin.getPart() : 0;
         return part == 0 || Pattern.compile("(?<!\\d)(?<!\\d\\.)" + Pattern.quote(article.getMainPart())
                 + "\\s*,?\\s*ч\\.\\s*" + part + "(?![\\d.]*\\d)").matcher(_case.getNames()).find();
+    }
+
+    /**
+     * The row holds the whole path of the category tree, so any level of it, or a part of a name,
+     * can be asked for. Only the category is searched: the parties' names follow it in the cell.
+     */
+    static boolean matchesCategory(String info, String category) {
+        if (info == null) return false;
+        Matcher path = CATEGORY.matcher(info);
+        return path.matches() && plain(path.group(1)).contains(plain(category));
+    }
+
+    /** The form's category names have stray double spaces, the lists do not. */
+    private static String plain(String text) {
+        return text.replaceAll("[\\s\\u00A0]+", " ").trim().toLowerCase(Locale.ROOT);
     }
 
     /** A hearing is not yet a decision: keeps the cases whose card has a result date in the period. */
