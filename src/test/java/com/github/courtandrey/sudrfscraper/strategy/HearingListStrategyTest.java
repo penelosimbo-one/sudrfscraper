@@ -42,18 +42,24 @@ class HearingListStrategyTest {
     private static final String LOAN = "КАТЕГОРИЯ: Споры, связанные с имущественными правами → "
             + "Иски о взыскании сумм по договору займа ИСТЕЦ(ЗАЯВИТЕЛЬ): ООО Наследование имущества ОТВЕТЧИК: Петров";
     private volatile boolean cutFirstCard;
+    private volatile boolean cutFirstList;
+    private static volatile boolean severalBuildings;
+    private static volatile boolean secondLayout;
     private HttpServer server;
     private CourtConfiguration cc;
 
     @BeforeEach
     void startCourt() throws Exception {
+        HearingListStrategy.retryPauseMs = 0;
+        severalBuildings = false;
+        secondLayout = false;
         SimpleLogger.initLogger();
         server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
         server.createContext("/", exchange -> {
             String query = URLDecoder.decode(exchange.getRequestURI().getRawQuery(), StandardCharsets.UTF_8);
             byte[] body = page(query).getBytes(StandardCharsets.UTF_8);
-            if (cutFirstCard && query.contains("name_op=case")) {
-                cutFirstCard = false;
+            if (cutFirstCard && query.contains("name_op=case") || cutFirstList && query.contains("H_date=")) {
+                if (query.contains("H_date=")) cutFirstList = false; else cutFirstCard = false;
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body, 0, 10);
                 exchange.close();
@@ -88,6 +94,11 @@ class HearingListStrategyTest {
     }
 
     private static String page(String query) {
+        if (severalBuildings && query.equals("name=sud_delo")) {
+            return "<ul class='statUl'><li><a href='/modules.php?name=sud_delo&srv_num=1'>Здание 1</a></li>"
+                    + "<li><a href='/modules.php?name=sud_delo&srv_num=2'>Здание 2</a></li></ul>";
+        }
+        if (secondLayout) return secondLayoutPage(query);
         if (query.contains("H_date=01.09.2026")) {
             return HEAD + row(1, "1540006&new=", "Иванов - ст.228 ч.2 УК РФ", false)
                     + row(2, "1540006&new=", "Петров - ст.228 ч.1 УК РФ", false)
@@ -103,6 +114,38 @@ class HearingListStrategyTest {
         if (query.contains("case_id=5&") || query.contains("case_id=6&")) return card("01.09.2026", "Иск УДОВЛЕТВОРЕН");
         if (query.contains("name_op=doc")) return "<html><body><div id=content><p>ПРИГОВОР</p></div></body></html>";
         return "<html><body>Введите код с картинки</body></html>";
+    }
+
+    /** The layout of the courts that used to need Firefox: nine columns, other parameter names. */
+    private static String secondLayoutPage(String query) {
+        String server = query.contains("srv_num=2") ? "2" : "1";
+        if (query.contains("H_date=01.09.2026")) {
+            return HEAD.replace("Список дел,", "Список дел и материалов,") + (severalBuildings ? "<div class=other_link_serv>Здание [<a href='/modules.php?name=sud_delo'>Выбрать другой сервер</a>]</div>" : "")
+                    + "<table>" + secondRow(server, "a", "1540006&_caseType=0&_new=0") + secondRow(server, "b", "1540006&_caseType=0&_new=4")
+                    + secondRow(server, "c", "1540006&_caseType=50780001&_new=0") + "</table>";
+        }
+        if (query.contains("H_date=")) return "<div>На 02.09.2026 дел не назначено</div>";
+        if (query.contains("_doc=1")) {
+            return "<div id=tab_content_Document1><table><HTML><BODY><P>ПРИГОВОР именем</P></BODY></HTML></table></div>";
+        }
+        if (query.contains("name_op=case")) {
+            return "<div id=tab_content_Case><table><tr><td>Уникальный идентификатор дела</td><td>00RS0000-01</td></tr>"
+                    + "<tr><td>Дата рассмотрения дела</td><td>01.09.2026</td></tr>"
+                    + "<tr><td>Результат рассмотрения по делу</td><td>Вынесен ПРИГОВОР</td></tr></table></div>"
+                    + "<div id=tab_content_EventList><table><thead><tr><td>Наименование события</td><td>Дата события</td></tr></thead>"
+                    + "<tr><td>Провозглашение приговора</td><td>01.09.2026</td></tr></table></div>"
+                    + "<div id=tab_content_PersonList><table><thead><tr><td>Процессуальный статус лица, участвующего в деле</td>"
+                    + "<td>Лицо, участвующее в деле (ФИО, наименование)</td><td>ОГРН / ОГРНИП</td></tr></thead>"
+                    + "<tr><td>ПРОКУРОР</td><td>Петров</td><td>1027700000000</td></tr></table>"
+                    + "<div class=block-mobile><table><tr><td>Лицо</td><td>Петров</td></tr></table></div></div>";
+        }
+        return "<html><body>Введите код с картинки</body></html>";
+    }
+
+    private static String secondRow(String server, String uid, String section) {
+        String link = "/modules.php?name=sud_delo&name_op=case&_uid=" + uid + "&_deloId=" + section + "&srv_num=" + server;
+        return "<tr><td>1.</td><td><a href='" + link + "'>1-" + uid + server + "/2026</a></td><td>10:00</td><td>Судебное заседание</td>"
+                + "<td>зал</td><td>Иванов - ст.228 ч.2 УК РФ</td><td>Судья</td><td>Вынесен приговор</td><td><a href='" + link + "&_doc=1'>акт</a></td></tr>";
     }
 
     private static String row(int id, String section, String info, boolean withAct) {
@@ -169,6 +212,17 @@ class HearingListStrategyTest {
     }
 
     @Test
+    void asksAgainForTheOnlyDayBeforeCallingAPerson() {
+        SearchRequest.getInstance().setResultDateFrom(LocalDate.of(2026, 9, 2));
+        cutFirstList = true;
+        HearingListStrategy strategy = new HearingListStrategy(cc);
+        strategy.run();
+
+        assertFalse(cutFirstList, "the failure did happen");
+        assertEquals(1, strategy.getResultCases().size());
+    }
+
+    @Test
     void findsCivilCasesByCategory() {
         SearchRequest.getInstance().setArticle(null);
         SearchRequest.getInstance().setField(Field.CIVIL);
@@ -179,6 +233,50 @@ class HearingListStrategyTest {
 
         assertEquals(1, strategy.getResultCases().size(), "criminal, other-category and appeal cases are left out");
         assertEquals("1-5/2026", strategy.getResultCases().iterator().next().getCaseNumber());
+    }
+
+    @Test
+    void readsTheSecondLayoutInAllBuildings() {
+        cc.setSearchPattern(SearchPattern.VNKOD_PATTERN);
+        secondLayout = true;
+        severalBuildings = true;
+        assertTrue(HearingListStrategy.isApplicable(cc, SearchRequest.getInstance(), null));
+        HearingListStrategy strategy = new HearingListStrategy(cc);
+        strategy.run();
+
+        assertEquals(List.of("1-a1/2026", "1-a2/2026"),
+                strategy.getResultCases().stream().map(Case::getCaseNumber).sorted().toList(), "appeals are left out");
+        for (Case found : strategy.getResultCases()) {
+            assertEquals("01.09.2026", found.getResultDate());
+            assertEquals("Вынесен ПРИГОВОР", found.getDecision());
+            assertEquals("Судья", found.getJudge());
+            assertTrue(found.getText().contains("ПРИГОВОР именем"));
+            assertEquals(1, found.getSteps().size(), "the table head is not a step");
+            assertEquals("Провозглашение приговора", found.getSteps().get(0).getEventName());
+            assertEquals(1, found.getSides().size(), "the table head is not a side");
+            assertEquals("ПРОКУРОР", found.getSides().get(0).getSideType());
+            assertEquals("1027700000000", found.getSides().get(0).getOGRN());
+        }
+    }
+
+    @Test
+    void tellsCasFromCivilWhereTheyShareASection() {
+        String cas = "<table><tr><td>1.</td><td><a href='/m?name_op=case&_uid=u&_deloId=1540005&_caseType=0&_new=0'>2а-1/2026</a></td>"
+                + "<td></td><td></td><td></td><td>Категория: 3.180 - Гл. 29 КАС РФ -> Об установлении</td><td></td><td></td><td></td></tr></table>";
+        assertEquals(1, new HearingListParser(cc, Field.CAS).parse(Jsoup.parse(cas)).size());
+        assertEquals(0, new HearingListParser(cc, Field.CIVIL).parse(Jsoup.parse(cas)).size());
+        String civil = cas.replace("3.180", "2.060");
+        assertEquals(0, new HearingListParser(cc, Field.CAS).parse(Jsoup.parse(civil)).size());
+        assertEquals(1, new HearingListParser(cc, Field.CIVIL).parse(Jsoup.parse(civil)).size());
+    }
+
+    @Test
+    void matchesCategoriesTheCourtCutShort() {
+        String cut = "Категория: 2.060 - Споры, возникающие из трудовых правоотношений -> О возмещении ущерба, причиненного при исполнении... "
+                + "-> по искам работодателей ИСТЕЦ(ЗАЯВИТЕЛЬ): Иванов";
+        assertTrue(HearingListStrategy.matchesCategory(cut, "О возмещении ущерба, причиненного при исполнении трудовых обязанностей"));
+        assertTrue(HearingListStrategy.matchesCategory(cut, "Споры, возникающие из трудовых правоотношений"));
+        assertFalse(HearingListStrategy.matchesCategory(cut, "О возмещении ущерба от ДТП"));
     }
 
     @Test
@@ -202,7 +300,7 @@ class HearingListStrategyTest {
         request.setInstanceList(new Instance[]{Instance.FIRST, Instance.APPELLATION});
         assertFalse(HearingListStrategy.isApplicable(cc, request, null));
         request.setInstanceList(new Instance[]{Instance.FIRST});
-        cc.setSearchPattern(SearchPattern.VNKOD_PATTERN);
+        cc.setSearchPattern(SearchPattern.MOSGORSUD_PATTERN);
         assertFalse(HearingListStrategy.isApplicable(cc, request, null));
     }
 
@@ -212,6 +310,7 @@ class HearingListStrategyTest {
         assertTrue(HearingListParser.isHearingList(Jsoup.parse(HEAD)));
         assertFalse(HearingListParser.isHearingList(Jsoup.parse("<h1>504 Gateway Time-out</h1>")));
         assertFalse(HearingListParser.isHearingList(Jsoup.parse("")));
+        assertFalse(HearingListParser.isHearingList(Jsoup.parse("найдете список дел, назначенных к слушанию на текущий день")));
     }
 
     @Test

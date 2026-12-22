@@ -79,6 +79,10 @@ public class ConfigurationHelper {
         }
     }
 
+    /**
+     * No court is sent to Firefox any more: on 2026-12-23 all 94 that were answered plain requests
+     * (one of them with an outage notice), and their search forms ask for a captcha either way.
+     */
     public void configureExceptions(CourtConfiguration cc) {
         if (cc.getSearchPattern() == SearchPattern.MOSGORSUD_PATTERN) {
             cc.setStrategyName(StrategyName.MOSGORSUD_STRATEGY);
@@ -87,12 +91,8 @@ public class ConfigurationHelper {
             cc.setSearchPattern(SearchPattern.PRIMARY_PATTERN);
             cc.setConnection(Connection.REQUEST);
         }
-        if (cc.getRegion() == 36 && cc.getLevel() != Level.REGION) {
-            cc.setConnection(Connection.SELENIUM);
-        }
         if (cc.getSearchString().equals("http://kraevoi--krd.sudrf.ru")
                 ||cc.getSearchString().equals("http://oblsud--orl.sudrf.ru")) {
-            cc.setConnection(Connection.SELENIUM);
             cc.setSearchPattern(SearchPattern.VNKOD_PATTERN);
         }
     }

@@ -13,15 +13,21 @@ mkdir -p "$DATA/$RES" "$DATA/results"
 # Static resources follow the checkout; run state is copied once and then kept.
 rsync -a --exclude config/ --exclude captcha/ --exclude application.properties "$REPO/$RES/" "$DATA/$RES/"
 rsync -a --ignore-existing "$REPO/$RES/config" "$REPO/$RES/captcha" "$REPO/$RES/application.properties" "$DATA/$RES/"
-# The kept court config holds run state, so courts added to the checkout later are appended to it.
+# The kept court config holds run state, so courts added to the checkout later are appended to it,
+# and courts the checkout no longer reads through Firefox are switched over.
 python3 -I - "$REPO/$RES/config" "$DATA/$RES/config" <<'PY'
 import json, os, sys
 source, kept = sys.argv[1:]
 for name in ("config_sudrf.json", "config_sudrf_base.json"):
     courts = json.load(open(os.path.join(kept, name), encoding="utf-8"))
+    ours = {c["id"]: c for c in json.load(open(os.path.join(source, name), encoding="utf-8"))}
     known = {court["id"] for court in courts}
-    new = [c for c in json.load(open(os.path.join(source, name), encoding="utf-8")) if c["id"] not in known]
-    if new:
+    new = [court for court_id, court in ours.items() if court_id not in known]
+    stale = [c for c in courts if c["connection"] == "SELENIUM" and ours.get(c["id"], c)["connection"] != "SELENIUM"]
+    for court in stale:
+        for key in ("connection", "searchPattern", "hasCaptcha", "strategyName"):
+            court[key] = ours[court["id"]][key]
+    if new or stale:
         target = os.path.join(kept, name)
         with open(target + ".new", "w", encoding="utf-8") as out:
             json.dump(courts + new, out, ensure_ascii=False, separators=(",", ":"))

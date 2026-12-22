@@ -27,6 +27,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.SortedSet;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,14 +45,25 @@ import java.util.regex.Pattern;
  */
 public class HearingListStrategy extends CaptchaStrategy {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy");
-    private static final String LIST_URL = "/modules.php?name=sud_delo&srv_num=1&H_date=";
+    private static final String LIST_URL = "/modules.php?name=sud_delo&srv_num=%d&H_date=%s";
+
+    private static final String SERVERS_URL = "/modules.php?name=sud_delo";
 
     // "КАТЕГОРИЯ: a → b → c ИСТЕЦ(ЗАЯВИТЕЛЬ): ... ОТВЕТЧИК: ...", in CAS rows "АДМ. ИСТЕЦ: ..."
     private static final Pattern CATEGORY =
-            Pattern.compile("^\\s*КАТЕГОРИЯ:(.*?)(?:\\s(?:АДМ\\.\\s*)?[А-ЯЁ]{4,}(?:\\([А-ЯЁ ]+\\))?:.*)?$");
+            Pattern.compile("^\\s*(?:КАТЕГОРИЯ|Категория):(.*?)(?:\\s(?:АДМ\\.\\s*)?[А-ЯЁ]{4,}(?:\\([А-ЯЁ ]+\\))?:.*)?$");
+
+    // "Категория: 2.184 - ...": the courts of Ulyanovsk region have their own tree. It lacks some upper
+    // levels of the common one, e.g. "Споры, связанные с наследственными отношениями".
+    private static final Pattern OWN_CATEGORY = Pattern.compile("^\\s*Категория: \\d+\\.\\d+ - ");
+
+    /** Between the two passes over the days; a court that fails for a moment has time to recover. */
+    static long retryPauseMs = 30_000;
 
     private final HearingListParser listParser;
     private final SoftStrictFilterer.SoftStrictMode articleMode;
+    private boolean severalServers;
+    private boolean ownCategoryNames;
 
     public HearingListStrategy(CourtConfiguration cc) {
         super(cc);
@@ -62,11 +75,12 @@ public class HearingListStrategy extends CaptchaStrategy {
 
     /**
      * The lists are read by result date and by the article or category written in the row, first
-     * instance only. Courts with several buildings (VNKOD_PATTERN) use another page layout.
+     * instance only. Both page layouts are read, see {@link HearingListParser}.
      */
     static boolean isApplicable(CourtConfiguration cc, SearchRequest request, String enabled) {
         if (enabled != null && enabled.trim().equalsIgnoreCase("false")) return false;
-        if (cc.getConnection() != Connection.REQUEST || cc.getSearchPattern() != SearchPattern.PRIMARY_PATTERN) return false;
+        if (cc.getConnection() != Connection.REQUEST) return false;
+        if (cc.getSearchPattern() != SearchPattern.PRIMARY_PATTERN && cc.getSearchPattern() != SearchPattern.VNKOD_PATTERN) return false;
         if (request.getResultDateFrom() == null || request.getResultDateTill() == null) return false;
         if (request.getEntryDateFrom() != null || request.getEntryDateTill() != null
                 || request.getPublishedDateTill() != null) return false;
@@ -89,26 +103,77 @@ public class HearingListStrategy extends CaptchaStrategy {
         SimpleLogger.log(LoggingLevel.INFO, "Court " + cc.getName() + " has a captcha, reading hearing lists for "
                 + days.size() + " days instead of the search");
         Map<String, Case> listed = new LinkedHashMap<>();
-        List<LocalDate> unread = new ArrayList<>(days);
-        // The second pass is for days lost to a passing error.
-        for (int pass = 0; pass < 2 && !unread.isEmpty(); pass++) {
-            List<LocalDate> failed = readDays(unread, listed);
-            if (failed.size() == days.size()) break;
-            unread = failed;
-        }
+        List<LocalDate> unread = readServer(1, days, listed);
         if (!days.isEmpty() && unread.size() == days.size()) {
             SimpleLogger.log(LoggingLevel.WARNING, "Court " + cc.getName() + " gives no hearing lists, using the search with a captcha");
             super.run();
             return;
         }
-        if (!unread.isEmpty()) {
-            SimpleLogger.log(LoggingLevel.WARNING, "INCOMPLETE: court " + cc.getName() + ", hearing lists not read for: " + unread);
+        warnUnread(1, unread);
+        if (severalServers) {
+            for (int server : otherServers()) warnUnread(server, readServer(server, days, listed));
+        }
+        if (listed.isEmpty() && ownCategoryNames && request.getArticle() != null && !request.getArticle().isEmpty()) {
+            SimpleLogger.log(LoggingLevel.WARNING, "POSSIBLY MISSED: court " + cc.getName()
+                    + " names categories in its own way and none matched, try a name of a lower level");
         }
         collectDecided(listed);
-        urls = new String[]{cc.getSearchString() + LIST_URL + request.getResultDateFrom()};
+        urls = new String[]{listUrl(1, request.getResultDateFrom())};
         issue = resultCases.isEmpty() ? Issue.NOT_FOUND_CASE : Issue.SUCCESS;
         finalIssue = issue;
         finish();
+    }
+
+    private String listUrl(int server, String day) {
+        return cc.getSearchString() + String.format(LIST_URL, server, day);
+    }
+
+    /** Returns the days that could not be read. */
+    private List<LocalDate> readServer(int server, List<LocalDate> days, Map<String, Case> listed) {
+        List<LocalDate> unread = new ArrayList<>(days);
+        // The second pass is for days lost to a passing error. It is made even if every day failed:
+        // for a short period that can be one error, and the alternative is to call a person.
+        for (int pass = 0; pass < 2 && !unread.isEmpty(); pass++) {
+            if (pass > 0) pauseBeforeRetry();
+            unread = readDays(server, unread, listed);
+        }
+        return unread;
+    }
+
+    private static void pauseBeforeRetry() {
+        try {
+            Thread.sleep(retryPauseMs);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void logUnread(int server, LocalDate day, String reason) {
+        SimpleLogger.log(LoggingLevel.INFO, "Hearing list not read: " + cc.getName() + ", server " + server + ", " + day + ": " + reason);
+    }
+
+    private void warnUnread(int server, List<LocalDate> unread) {
+        if (unread.isEmpty()) return;
+        SimpleLogger.log(LoggingLevel.WARNING, "INCOMPLETE: court " + cc.getName() + ", server " + server
+                + ", hearing lists not read for: " + unread);
+    }
+
+    /** The servers besides the first one, from the page where the court offers the choice. */
+    private SortedSet<Integer> otherServers() {
+        SortedSet<Integer> servers = new TreeSet<>();
+        for (int attempt = 0; attempt < 2 && servers.isEmpty(); attempt++) {
+            try {
+                servers = HearingListParser.servers(parser().connector.getDocument(cc.getSearchString() + SERVERS_URL));
+            } catch (IOException ignored) {
+                // Asked again, then reported below.
+            }
+        }
+        servers.remove(1);
+        if (servers.isEmpty()) {
+            SimpleLogger.log(LoggingLevel.WARNING, "INCOMPLETE: court " + cc.getName()
+                    + " has several buildings, only the first one is read");
+        }
+        return servers;
     }
 
     static List<LocalDate> days(String from, String till, LocalDate today) {
@@ -121,20 +186,24 @@ public class HearingListStrategy extends CaptchaStrategy {
     }
 
     /** Returns the days that could not be read. Stops early if none of the first three could. */
-    private List<LocalDate> readDays(List<LocalDate> days, Map<String, Case> listed) {
+    private List<LocalDate> readDays(int server, List<LocalDate> days, Map<String, Case> listed) {
         List<LocalDate> failed = new ArrayList<>();
         for (LocalDate day : days) {
             if (failed.size() == 3 && failed.equals(days.subList(0, 3)) && days.size() > 3) return days;
             try {
-                Document page = parser().connector.getDocument(cc.getSearchString() + LIST_URL + day.format(DATE));
+                Document page = parser().connector.getDocument(listUrl(server, day.format(DATE)));
                 if (!HearingListParser.isHearingList(page)) {
+                    logUnread(server, day, "not a list, title \"" + page.title() + "\", " + page.text().length() + " characters");
                     failed.add(day);
                     continue;
                 }
+                severalServers |= HearingListParser.hasOtherServers(page);
                 for (Case _case : listParser.parse(page)) {
+                    ownCategoryNames |= OWN_CATEGORY.matcher(_case.getNames()).find();
                     if (matchesArticle(_case, request.getArticle(), articleMode)) merge(listed, _case);
                 }
             } catch (IOException e) {
+                logUnread(server, day, e.toString());
                 failed.add(day);
             }
         }
@@ -173,7 +242,16 @@ public class HearingListStrategy extends CaptchaStrategy {
     static boolean matchesCategory(String info, String category) {
         if (info == null) return false;
         Matcher path = CATEGORY.matcher(info);
-        return path.matches() && plain(path.group(1)).contains(plain(category));
+        if (!path.matches()) return false;
+        String wanted = plain(category);
+        if (plain(path.group(1)).contains(wanted)) return true;
+        // Ulyanovsk courts cut long names: "О возмещении ущерба, причиненного при исполнении... -> ...".
+        // The rest is on no page, so a cut name counts if the asked one begins with it.
+        for (String level : path.group(1).split("->|→")) {
+            String name = plain(level.replaceFirst("^\\s*[\\d.]+ - ", ""));
+            if (name.length() > 13 && name.endsWith("...") && wanted.startsWith(name.substring(0, name.length() - 3))) return true;
+        }
+        return false;
     }
 
     /** The form's category names have stray double spaces, the lists do not. */
@@ -186,6 +264,7 @@ public class HearingListStrategy extends CaptchaStrategy {
         LocalDate from = LocalDate.parse(request.getResultDateFrom(), DATE);
         LocalDate till = LocalDate.parse(request.getResultDateTill(), DATE);
         int unknown = 0;
+        int undated = 0;
         for (Case _case : listed.values()) {
             Document card = parser().loadMeta(_case);
             if (card == null) {
@@ -193,10 +272,18 @@ public class HearingListStrategy extends CaptchaStrategy {
                 continue;
             }
             HearingListParser.fillFromCard(_case, card);
+            if (_case.getResultDate() == null && _case.getDecision() != null) {
+                // Decided, but the date is under a label we do not know: must not vanish silently.
+                undated++;
+                continue;
+            }
             if (!isWithin(_case.getResultDate(), from, till)) continue;
             _case.setMetaLoaded(true);
             _case.setInstance(currentInstance.name());
             resultCases.add(_case);
+        }
+        if (undated > 0) {
+            SimpleLogger.log(LoggingLevel.WARNING, "INCOMPLETE: court " + cc.getName() + ", " + undated + " decided cases without a date on the card");
         }
         if (unknown > 0) {
             SimpleLogger.log(LoggingLevel.WARNING, "INCOMPLETE: court " + cc.getName() + ", " + unknown + " case cards not read");

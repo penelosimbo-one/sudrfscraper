@@ -74,11 +74,12 @@ public class GeneralMetaParser implements MetaParser {
             Elements thead = contentEvent.getElementsByTag("thead");
             List<String> heads = new ArrayList<>();
             if (!thead.isEmpty()) {
-                for (Element e : thead.get(0).getElementsByTag("td")) {
+                for (Element e : headRow(thead.get(0)).getElementsByTag("td")) {
                     heads.add(e.text());
                 }
-                Elements trs = contentEvent.getElementsByTag("tr");
+                Elements trs = tableOf(thead.get(0)).getElementsByTag("tr");
                 for (Element e:trs) {
+                    if (e == headRow(thead.get(0))) continue;
                     Step step = new Step();
                     Elements tds = e.getElementsByTag("td");
                     for (int i = 0; i < tds.size(); i++) {
@@ -99,11 +100,12 @@ public class GeneralMetaParser implements MetaParser {
             Elements thead = contentPerson.getElementsByTag("thead");
             List<String> heads = new ArrayList<>();
             if (!thead.isEmpty()) {
-                for (Element e : thead.get(0).getElementsByTag("td")) {
+                for (Element e : headRow(thead.get(0)).getElementsByTag("td")) {
                     heads.add(e.text());
                 }
-                Elements trs = contentPerson.getElementsByTag("tr");
+                Elements trs = tableOf(thead.get(0)).getElementsByTag("tr");
                 for (Element e:trs) {
+                    if (e == headRow(thead.get(0))) continue;
                     Side side = new Side();
                     Elements tds = e.getElementsByTag("td");
                     for (int i = 0; i < tds.size(); i++) {
@@ -124,16 +126,33 @@ public class GeneralMetaParser implements MetaParser {
         return new CaseParsingResultBox(CaseParsingResult.SUCCESS, aCase);
     }
 
+    /** Not the whole tab: below the table there is a copy of every row for phones, a table of its own each. */
+    private static Element tableOf(Element thead) {
+        Element table = thead.closest("table");
+        return table == null ? thead : table;
+    }
+
+    /** The first row only: on some pages the thead is not closed and holds the data rows as well. */
+    private static Element headRow(Element thead) {
+        Element row = thead.selectFirst("tr");
+        return row == null ? thead : row;
+    }
+
     private void matchAndSetForSide(String src, String trg, Side side) {
         if (src.isEmpty()) return;
         switch (trg) {
-            case "Вид лица, участвующего в деле" -> side.setSideType(src);
-            case "Лицо, участвующее в деле (ФИО, наименование)", "Фамилия / наименование" -> side.setSideName(src);
+            case "Вид лица, участвующего в деле", "Процессуальный статус лица, участвующего в деле" -> side.setSideType(src);
+            case "Лицо, участвующее в деле (ФИО, наименование)", "ФИО", "Сторона по делу (ФИО, наименование)", "Фамилия / наименование" -> side.setSideName(src);
             case "ИНН" -> side.setINN(src);
             case "КПП" -> side.setKPP(src);
             case "ОГРН" -> side.setOGRN(src);
             case "ОГРНИП" -> side.setOGRNIP(src);
-            case "Перечень статей" -> side.setArticles(src);
+            case "ОГРН / ОГРНИП" -> {
+                // 13 digits for a company, 15 for an entrepreneur.
+                if (src.trim().length() == 15) side.setOGRNIP(src);
+                else side.setOGRN(src);
+            }
+            case "Перечень статей", "Перечень всех статей (по обвинению)", "Список статей кодекса (КоАП, ТК ...)" -> side.setArticles(src);
             default -> SimpleLogger.log(LoggingLevel.WARNING, "Couldn't match property for Side: " + trg);
         }
     }
