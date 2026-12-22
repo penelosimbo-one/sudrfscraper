@@ -21,3 +21,17 @@ target/
 /src/main/resources/config/config_sudrf_backup.json
 /src/main/resources/myapplication.properties
 /src/main/resources/default_apllication.properties
+
+### Scraped data, logs and run state: case files name real people, never commit them ###
+/data/
+/results*/
+/logs/
+*_logs.log
+*_summary.txt
+*_meta.json
+request_details.json
+/*.csv
+/*.json
+/src/main/resources/captcha/*
+!/src/main/resources/captcha/.gitkeep
+.DS_Store
