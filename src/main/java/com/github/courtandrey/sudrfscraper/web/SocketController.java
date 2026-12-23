@@ -82,14 +82,24 @@ public class SocketController {
     public void handleLogsUpdate(String text) {
         sendRegardingFilter("topic", "logs", new TextMessage(text));
     }
-    @SuppressWarnings("all")
-    private void sendRegardingFilter(String attr, String val, AbstractWebSocketMessage o) {
+    /**
+     * Called from the threads that read the courts, so nothing here may throw: an exception would
+     * leave the court unfinished and the run waiting for it until it is stopped by hand.
+     * A connection has no topic until its page sends one. A broken connection is dropped without
+     * a log entry, because log entries are sent through this same method.
+     * Synchronized, because a session does not accept messages from two threads at once.
+     */
+    private synchronized void sendRegardingFilter(String attr, String val, AbstractWebSocketMessage<?> o) {
         for (WebSocketSession session : webSocketHandler.getSessions()) {
+            if (!session.isOpen()) {
+                webSocketHandler.getSessions().remove(session);
+                continue;
+            }
+            if (!val.equals(session.getAttributes().get(attr))) continue;
             try {
-                if (!session.getAttributes().get(attr).equals(val) || !session.isOpen()) continue;
                 session.sendMessage(o);
-            } catch (IOException e) {
-                SimpleLogger.log(LoggingLevel.ERROR, Message.IOEXCEPTION_OCCURRED + e.getMessage());
+            } catch (IOException | IllegalStateException e) {
+                webSocketHandler.getSessions().remove(session);
             }
         }
     }
