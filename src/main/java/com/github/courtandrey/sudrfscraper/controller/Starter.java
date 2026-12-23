@@ -313,7 +313,7 @@ public class Starter {
         view.showFrameWithInfo(ViewFrame.INFO, getMessage(Message.DUMP, Message.DUMP_RU));
     }
 
-    private void execute(Boolean ignoreInactive) throws InterruptedException {
+    private void execute(boolean secondLap) throws InterruptedException {
         List<CourtConfiguration> mainCCS = configHolder.getCCs().stream().filter(x -> !x.isSingleStrategy() &&
                 x.getStrategyName() != StrategyName.END_STRATEGY)
                 .sorted((o1, o2) -> {
@@ -338,11 +338,11 @@ public class Starter {
         singleCCS.removeAll(byHearingLists);
         mainCCS.addAll(byHearingLists);
 
-        if (ignoreInactive) {
-            mainCCS = mainCCS.stream().filter(x -> x.getIssue() != Issue.INACTIVE_COURT
-                    && x.getIssue() != Issue.INACTIVE_MODULE).collect(Collectors.toList());
-            singleCCS = singleCCS.stream().filter(x -> x.getIssue() != Issue.INACTIVE_COURT
-                    && x.getIssue() != Issue.INACTIVE_MODULE).collect(Collectors.toList());
+        // INACTIVE_COURT means "temporarily unavailable", so the second lap asks such a court again:
+        // on 2026-12-23 one said so for a minute and searched normally an hour later.
+        if (secondLap) {
+            mainCCS = mainCCS.stream().filter(x -> x.getIssue() != Issue.INACTIVE_MODULE).collect(Collectors.toList());
+            singleCCS = singleCCS.stream().filter(x -> x.getIssue() != Issue.INACTIVE_MODULE).collect(Collectors.toList());
         }
 
         if (selectedRegions != null) {
