@@ -4,6 +4,7 @@ import com.github.courtandrey.sudrfscraper.configuration.ApplicationConfiguratio
 import org.openqa.selenium.*;
 import org.openqa.selenium.firefox.FirefoxDriver;
 import org.openqa.selenium.firefox.FirefoxOptions;
+import org.openqa.selenium.firefox.GeckoDriverService;
 
 import java.time.Duration;
 import java.util.List;
@@ -53,7 +54,7 @@ public class SeleniumHelper {
             System.setProperty("webdriver.gecko.driver", ApplicationConfiguration.getUsrDir() + "/src/main/resources/macOS/geckodriver");
         }
 
-        System.setProperty(FirefoxDriver.SystemProperty.BROWSER_LOGFILE, nul);
+        System.setProperty(GeckoDriverService.GECKO_DRIVER_LOG_PROPERTY, nul);
         FirefoxOptions options = new FirefoxOptions();
         WebDriver wd = new FirefoxDriver(options);
         wd.manage().timeouts().pageLoadTimeout(Duration.ofMinutes(1));
@@ -77,7 +78,7 @@ public class SeleniumHelper {
                 System.setProperty("webdriver.gecko.driver", ApplicationConfiguration.getUsrDir() + "/src/main/resources/macOS/geckodriver");
             }
 
-            System.setProperty(FirefoxDriver.SystemProperty.BROWSER_LOGFILE, nul);
+            System.setProperty(GeckoDriverService.GECKO_DRIVER_LOG_PROPERTY, nul);
             FirefoxOptions options = new FirefoxOptions();
             options.addArguments("--headless");
             options.setPageLoadStrategy(PageLoadStrategy.EAGER);
