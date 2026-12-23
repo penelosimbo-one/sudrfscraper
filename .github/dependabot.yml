@@ -8,7 +8,14 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 3
+    # Tika, POI and PDFBox work only as a set (see pom.xml): raising Tika alone passed the build
+    # and broke reading of documents, which is why ConverterTest exists.
     groups:
+      documents:
+        patterns: ["org.apache.tika:*", "org.apache.poi:*", "org.apache.pdfbox:*"]
+      documents-security:
+        applies-to: security-updates
+        patterns: ["org.apache.tika:*", "org.apache.poi:*", "org.apache.pdfbox:*"]
       minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: github-actions

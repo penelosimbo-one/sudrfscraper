@@ -4,6 +4,7 @@ import com.github.courtandrey.sudrfscraper.configuration.ApplicationConfiguratio
 import com.github.courtandrey.sudrfscraper.service.logger.LoggingLevel;
 import com.github.courtandrey.sudrfscraper.service.logger.Message;
 import com.github.courtandrey.sudrfscraper.service.logger.SimpleLogger;
+import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.poi.hwpf.HWPFDocument;
@@ -113,7 +114,7 @@ public class Converter {
     }
 
     private String getTextFromPdf(File file) {
-        try (PDDocument document = PDDocument.load(file)) {
+        try (PDDocument document = Loader.loadPDF(file)) {
             PDFTextStripper textStripper = new PDFTextStripper();
 
             textStripper.setStartPage(1);
