@@ -32,7 +32,7 @@ public class Case {
     private String text;
     @JsonIgnore
     @Setter
-    private boolean isFormed = true;
+    private boolean formed = true;
     @JsonIgnore
     @Setter
     private String textUrl;
