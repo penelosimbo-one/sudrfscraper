@@ -1,0 +1,84 @@
+name: CI
+
+# Checks every pull request, those from strangers included.
+#
+# SAFETY. Nothing here may give a pull request more than it already has:
+# - the trigger is `pull_request`, never `pull_request_target`, so code from a fork runs
+#   with a read-only token and no repository secrets;
+# - the token is read-only for every job, and is not left in the checkout;
+# - actions are pinned by commit, gitleaks by checksum: a moved tag changes nothing here.
+# A pull request can still edit this file, and then its own version runs. That is why a
+# change under .github/ or scripts/ has to be read before the merge, green or not.
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      # SudrfscraperApplicationTests polls the real court sites, so it is left out: courts
+      # may refuse foreign addresses, and a run would load them on every push. Any other
+      # test class is picked up by itself. The runner's own mvn is used, not ./mvnw, which
+      # would execute a jar from the pull request.
+      - run: mvn -B -ntp package -Dtest='!SudrfscraperApplicationTests'
+
+  contents:
+    name: Secrets and case data
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL --retry 3 --max-time 60 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check every new commit
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: scripts/check_contents.sh "$BASE..$HEAD"
+
+  dependencies:
+    name: New dependencies
+    # Compares two versions, so it has a meaning only on a pull request.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Fails when the pull request ADDS a dependency with a known serious vulnerability.
+      # The ones already in pom.xml are Dependabot's work, not a stranger's.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
